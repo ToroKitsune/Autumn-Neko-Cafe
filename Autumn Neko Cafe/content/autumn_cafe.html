@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Cozy Autumn Lucky Cat Cafe</title>
+<style>
+  body {
+    margin: 0;
+    background: #000;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+  }
+  canvas {
+    border: 4px solid #5b3b25;
+    image-rendering: pixelated;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" width="900" height="600"></canvas>
+
+<script>
+// ---------- IMAGE LOADER ----------
+function loadSprite(name, src) {
+  const img = new Image();
+  img.src = src;
+  img.onload = () => console.log("Loaded:", name);
+  img.onerror = () => console.error("FAILED to load:", name, "from", src);
+  return img;
+}
+
+// ---------- SPRITES ----------
+const luckyCat    = loadSprite("Lucky Cat",   "lucky_cat.png");
+const cafeStand   = loadSprite("Cafe Stand",  "cafe_stand.png");
+const customerImg = loadSprite("Customer",    "customer.png");
+const leafImg     = loadSprite("Leaf",        "leaf.png");
+const mouseImg    = loadSprite("Mouse",       "mouse.png");
+const sunsetBg    = loadSprite("Sunset BG",   "sunset.png");
+
+// ---------- CANVAS ----------
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+// ---------- GAME STATE ----------
+let yen = 0;
+let ingredientCost = 40;
+
+let customers = [];
+let dishes = [];
+let leaves = [];
+let mice = [];
+
+let gameOver = false;
+
+const DRINK_TYPES = ["Tea", "Milk", "Coffee", "Pumpkin Latte"];
+
+const STAND_X = 260;
+const STAND_Y = 280;
+const STAND_WIDTH = 380;
+const STAND_HEIGHT = 260;
+
+let cat = { x: 360, y: 270, w: 120, h: 120, speed: 4 };
+let keys = {};
+let catServeTimer = 0;
+
+// ---------- UPGRADE SYSTEM ----------
+let upgradeMenuOpen = false;
+
+let upgrades = {
+  fasterCat: { level: 0, cost: 150 },
+  betterTips: { level: 0, cost: 200 },
+  mouseTrap: { level: 0, cost: 250 }
+};
+
+let tipBonus = 0;
+let mouseBonus = 0;
+let mouseSpawnRate = 0.004;
+
+// ---------- INPUT ----------
+document.addEventListener("keydown", e => {
+  keys[e.key] = true;
+
+  if (e.key === "u" || e.key === "U") {
+    upgradeMenuOpen = !upgradeMenuOpen;
+  }
+
+  if (upgradeMenuOpen) {
+    if (e.key === "1") buyUpgrade("fasterCat");
+    if (e.key === "2") buyUpgrade("betterTips");
+    if (e.key === "3") buyUpgrade("mouseTrap");
+  }
+
+  if (gameOver && (e.key === "r" || e.key === "R")) restartGame();
+});
+
+document.addEventListener("keyup", e => keys[e.key] = false);
+
+// ---------- CLICK FIX ----------
+canvas.addEventListener("click", (e) => {
+  if (gameOver || upgradeMenuOpen) return;
+
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+
+  let c = customers.find(cust =>
+    !cust.served &&
+    !cust.leaving &&
+    cust.x >= STAND_X - 60 &&
+    cust.x <= STAND_X + 20
+  );
+
+  if (c) {
+    if (mx > c.x && mx < c.x + 60 && my > c.y && my < c.y + 100) {
+
+      yen -= ingredientCost;
+      if (yen < 0) yen = 0;
+
+      c.served = true;
+      c.leaving = true;
+      yen += 100 + tipBonus;
+      addDish();
+      catServeTimer = 15;
+    }
+  }
+
+  dishes = dishes.filter(d => {
+    if (mx > d.x && mx < d.x + d.size && my > d.y && my < d.y + d.size) {
+      yen += 20;
+      return false;
+    }
+    return true;
+  });
+
+  mice = mice.filter(m => {
+    if (mx > m.x && mx < m.x + 40 && my > m.y && my < m.y + 25) {
+      yen += 150 + mouseBonus;
+      return false;
+    }
+    return true;
+  });
+});
+
+// ---------- UPGRADE LOGIC ----------
+function buyUpgrade(type) {
+  let up = upgrades[type];
+  if (yen >= up.cost) {
+    yen -= up.cost;
+    up.level++;
+    up.cost = Math.floor(up.cost * 1.5);
+
+    if (type === "fasterCat") cat.speed += 1;
+    if (type === "betterTips") tipBonus += 20;
+    if (type === "mouseTrap") {
+      mouseBonus += 50;
+      mouseSpawnRate *= 0.9;
+    }
+  }
+}
+
+// ---------- SPAWN ----------
+function spawnCustomer() {
+  customers.push({
+    x: -100,
+    y: 360,
+    speed: 1,
+    drink: DRINK_TYPES[Math.floor(Math.random() * DRINK_TYPES.length)],
+    served: false,
+    leaving: false
+  });
+}
+function spawnLeaf() {
+  leaves.push({
+    x: Math.random() * canvas.width,
+    y: -20,
+    speedY: Math.random() * 1.5 + 0.5,
+    sway: Math.random() * 2,
+    swayPhase: Math.random() * Math.PI * 2
+  });
+}
+function spawnMouse() {
+  mice.push({
+    x: 0,
+    y: 520,
+    speedX: Math.random() * 1.5 + 1.2
+  });
+}
+function addDish() {
+  dishes.push({
+    x: STAND_X + Math.random() * (STAND_WIDTH - 60),
+    y: STAND_Y + 40,
+    size: 30
+  });
+  if (dishes.length >= 10) gameOver = true;
+}
+
+// ---------- UPDATE ----------
+function updateCatMovement() {
+  if (keys["ArrowLeft"])  cat.x -= cat.speed;
+  if (keys["ArrowRight"]) cat.x += cat.speed;
+  if (keys["ArrowUp"])    cat.y -= cat.speed;
+  if (keys["ArrowDown"])  cat.y += cat.speed;
+
+  if (cat.x < STAND_X) cat.x = STAND_X;
+  if (cat.x + cat.w > STAND_X + STAND_WIDTH)
+    cat.x = STAND_X + STAND_WIDTH - cat.w;
+
+  if (cat.y < 0) cat.y = 0;
+  if (cat.y + cat.h > canvas.height)
+    cat.y = canvas.height - cat.h;
+}
+
+function updateCustomerLine() {
+  if (customers[0] && !customers[0].served) {
+    let c = customers[0];
+    let targetX = STAND_X - 40;
+    if (c.x < targetX) c.x += 1;
+  }
+
+  for (let i = 1; i < customers.length; i++) {
+    let c = customers[i];
+    let targetX = customers[i - 1].x - 70;
+    if (c.x < targetX) c.x += 1;
+  }
+
+  customers = customers.filter(c => {
+    if (c.leaving) {
+      c.x += 3;
+      return c.x < canvas.width + 100;
+    }
+    return true;
+  });
+}
+
+function update() {
+  if (gameOver) return;
+
+  updateCatMovement();
+
+  if (Math.random() < 0.01) spawnCustomer();
+  if (Math.random() < 0.08) spawnLeaf();
+  if (Math.random() < mouseSpawnRate) spawnMouse();
+
+  updateCustomerLine();
+
+  leaves.forEach(l => {
+    l.y += l.speedY;
+    l.swayPhase += 0.03;
+    l.x += Math.sin(l.swayPhase) * l.sway * 0.3;
+  });
+  leaves = leaves.filter(l => l.y < canvas.height + 40);
+
+  mice.forEach(m => {
+    m.x += m.speedX;
+    if (
+      cat.x < m.x + 40 &&
+      cat.x + cat.w > m.x &&
+      cat.y < m.y + 25 &&
+      cat.y + cat.h > m.y
+    ) {
+      yen += 150 + mouseBonus;
+      m.caught = true;
+    }
+  });
+  mice = mice.filter(m => !m.caught && m.x < canvas.width + 50);
+
+  if (catServeTimer > 0) catServeTimer--;
+}
+
+// ---------- DRAW ----------
+function drawBackground() {
+  if (sunsetBg.complete && sunsetBg.naturalWidth > 0) {
+    ctx.drawImage(sunsetBg, 0, 0, canvas.width, canvas.height);
+  } else {
+    const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    grad.addColorStop(0, "#f4c28c");
+    grad.addColorStop(1, "#8c3b2a");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
+  ctx.fillStyle = "#402318";
+  ctx.fillRect(0, 450, canvas.width, 150);
+}
+
+function drawStand() {
+  ctx.drawImage(cafeStand, STAND_X, STAND_Y, STAND_WIDTH, STAND_HEIGHT);
+}
+function drawCat() {
+  const bounce = catServeTimer > 0 ? -5 : 0;
+  ctx.drawImage(luckyCat, cat.x, cat.y + bounce, cat.w, cat.h);
+}
+function drawLeaves() {
+  leaves.forEach(l => {
+    ctx.drawImage(leafImg, l.x, l.y, 32, 32);
+  });
+}
+function drawCustomers() {
+  customers.forEach(c => {
+    ctx.drawImage(customerImg, c.x, c.y, 60, 100);
+
+    if (!c.served) {
+      ctx.fillStyle = "white";
+      ctx.fillRect(c.x - 20, c.y - 45, 110, 35);
+      ctx.strokeStyle = "#000";
+      ctx.strokeRect(c.x - 20, c.y - 45, 110, 35);
+      ctx.fillStyle = "#000";
+      ctx.fillText(c.drink, c.x - 10, c.y - 22);
+    }
+  });
+}
+function drawDishes() {
+  dishes.forEach(d => {
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(d.x, d.y, d.size, d.size);
+    ctx.strokeRect(d.x, d.y, d.size, d.size);
+    ctx.fillStyle = "#000";
+    ctx.fillText("dish", d.x + 4, d.y + d.size - 8);
+  });
+}
+function drawMice() {
+  mice.forEach(m => {
+    ctx.drawImage(mouseImg, m.x, m.y, 40, 25);
+  });
+}
+function drawUI() {
+  ctx.fillStyle = "rgba(0,0,0,0.5)";
+  ctx.fillRect(10, 10, 260, 60);
+
+  ctx.fillStyle = "#ffd700";
+  ctx.font = "20px Arial";
+  ctx.fillText("¥ " + yen, 20, 37);
+
+  ctx.fillStyle = "#fff";
+  ctx.font = "14px Arial";
+  ctx.fillText("Ingredient Cost: ¥" + ingredientCost, 20, 60);
+}
+
+// ---------- UPGRADE MENU ----------
+function drawUpgradeMenu() {
+  ctx.fillStyle = "rgba(0,0,0,0.8)";
+  ctx.fillRect(200, 80, 500, 350);
+
+  ctx.fillStyle = "#fff";
+  ctx.font = "28px Arial";
+  ctx.fillText("Upgrades", 380, 120);
+
+  ctx.font = "20px Arial";
+
+  ctx.fillText(`1) Faster Cat (Lv ${upgrades.fasterCat.level})`, 240, 170);
+  ctx.fillText(`Cost: ¥${upgrades.fasterCat.cost}`, 240, 195);
+
+  ctx.fillText(`2) Better Tips (Lv ${upgrades.betterTips.level})`, 240, 240);
+  ctx.fillText(`Cost: ¥${upgrades.betterTips.cost}`, 240, 265);
+
+  ctx.fillText(`3) Mouse Trap (Lv ${upgrades.mouseTrap.level})`, 240, 310);
+  ctx.fillText(`Cost: ¥${upgrades.mouseTrap.cost}`, 240, 335);
+
+  ctx.fillStyle = "#ffd700";
+  ctx.fillText("Press 1, 2, or 3 to buy", 330, 380);
+}
+
+function drawGameOver() {
+  ctx.fillStyle = "rgba(0,0,0,0.7)";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = "#fff";
+  ctx.font = "50px Arial";
+  ctx.fillText("GAME OVER", 300, 250);
+
+  ctx.font = "30px Arial";
+  ctx.fillText("Press R to Restart", 320, 320);
+}
+
+function draw() {
+  drawBackground();
+  drawLeaves();
+  drawStand();
+  drawCat();
+  drawCustomers();
+  drawDishes();
+  drawMice();
+  drawUI();
+
+  if (upgradeMenuOpen) drawUpgradeMenu();
+  if (gameOver) drawGameOver();
+}
+
+// ---------- MAIN LOOP (PAUSE ENABLED) ----------
+function loop() {
+  if (!upgradeMenuOpen && !gameOver) {
+    update();
+  }
+
+  draw();
+  requestAnimationFrame(loop);
+}
+loop();
+
+// ---------- RESTART ----------
+function restartGame() {
+  yen = 0;
+  customers = [];
+  dishes = [];
+  mice = [];
+  leaves = [];
+  gameOver = false;
+}
+</script>
+</body>
+</html>
